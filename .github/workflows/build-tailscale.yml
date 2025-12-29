@@ -1,0 +1,47 @@
+name: Build Tailscale for OpenWRT
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: '0 0 * * *' # daily
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: '1.22.5'
+
+      - name: Get latest Tailscale version
+        id: get_version
+        run: |
+          LATEST_VERSION=$(curl -s "https://api.github.com/repos/tailscale/tailscale/releases/latest" | grep -Po '"tag_name": "\K.*?(?=")' | sed 's/v//')
+          echo "latest_version=${LATEST_VERSION}" >> $GITHUB_OUTPUT
+
+      - name: Checkout Tailscale
+        uses: actions/checkout@v4
+        with:
+          repository: tailscale/tailscale
+          ref: v${{ steps.get_version.outputs.latest_version }}
+          path: tailscale
+
+      - name: Build Tailscale
+        run: |
+          cd tailscale
+          # NOTE: You might need to change GOARCH depending on your router's architecture.
+          # Common values for OpenWRT routers are: mips, mipsle, mips64, mips64le, arm, arm64
+          export GOOS=linux
+          export GOARCH=mips
+          export GOMIPS=softfloat
+          go build -o tailscale-all -ldflags="-s -w" -tags="ts_omit_aws,ts_omit_gcp,ts_omit_azure,ts_omit_oci,ts_omit_kube,ts_omit_bird,ts_omit_synology,ts_omit_fastuser" ./cmd/tailscale ./cmd/tailscaled
+          
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: tailscale-openwrt
+          path: tailscale/tailscale-all
