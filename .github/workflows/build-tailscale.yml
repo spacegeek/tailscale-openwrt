@@ -36,7 +36,7 @@ jobs:
           # NOTE: You might need to change GOARCH depending on your router's architecture.
           # Common values for OpenWRT routers are: mips, mipsle, mips64, mips64le, arm, arm64
           export GOOS=linux
-          export GOARCH=mips
+          export GOARCH=amd64
           export GOMIPS=softfloat
           go build -o tailscale-all -ldflags="-s -w" -tags="ts_omit_aws,ts_omit_gcp,ts_omit_azure,ts_omit_oci,ts_omit_kube,ts_omit_bird,ts_omit_synology,ts_omit_fastuser" ./cmd/tailscale
           
