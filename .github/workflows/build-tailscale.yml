@@ -44,4 +44,4 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: tailscale-openwrt
-          path: tailscale/tailscale-all
+          path: tailscale/tailscale.combined
