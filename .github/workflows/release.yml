@@ -1,0 +1,120 @@
+name: Release Tailscale Builds
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: '0 0 * * *' # Runs every day at midnight UTC
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    outputs:
+      should_build: ${{ steps.compare.outputs.should_build }}
+      new_tag: ${{ steps.get_tailscale_tag.outputs.tag }}
+    steps:
+      - name: Get latest Tailscale release tag
+        id: get_tailscale_tag
+        run: |
+          TAG=$(gh release list -R tailscale/tailscale -L 1 --json tagName -q '.[0].tagName')
+          echo "tag=$TAG" >> $GITHUB_OUTPUT
+      - name: Get our latest release tag
+        id: get_our_tag
+        run: |
+          TAG=$(gh release list -R ${{ github.repository }} -L 1 --json tagName -q '.[0].tagName' || echo "v0.0.0")
+          echo "tag=$TAG" >> $GITHUB_OUTPUT
+      - name: Compare tags
+        id: compare
+        run: |
+          if [[ "${{ steps.get_tailscale_tag.outputs.tag }}" != "${{ steps.get_our_tag.outputs.tag }}" ]]; then
+            echo "New Tailscale version found. Proceeding with build."
+            echo "should_build=true" >> $GITHUB_OUTPUT
+          else
+            echo "Tags are the same. No new release needed."
+            echo "should_build=false" >> $GITHUB_OUTPUT
+          fi
+
+  build:
+    needs: check
+    if: needs.check.outputs.should_build == 'true'
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - goos: linux
+            goarch: amd64
+          - goos: linux
+            goarch: arm64
+          - goos: linux
+            goarch: 386
+          - goos: linux
+            goarch: loong64
+          - goos: linux
+            goarch: arm
+            goarm: "5"
+          - goos: linux
+            goarch: arm
+            goarm: "7"
+          - goos: darwin
+            goarch: amd64
+          - goos: darwin
+            goarch: arm64
+          - goos: windows
+            goarch: amd64
+          - goos: windows
+            goarch: arm64
+          - goos: freebsd
+            goarch: amd64
+          - goos: openbsd
+            goarch: amd64
+          - goos: plan9
+            goarch: amd64
+          - goos: aix
+            goarch: ppc64
+          - goos: solaris
+            goarch: amd64
+          - goos: illumos
+            goarch: amd64
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Go toolchain
+        run: ./pull-toolchain.sh
+
+      - name: Build binary
+        id: build
+        run: |
+          eval $(./build_dist.sh shellvars)
+          tags="ts_include_cli,$(./tool/go run ./cmd/featuretags --min --add=osrouter)"
+          ldflags="-X tailscale.com/version.longStamp=${VERSION_LONG} -X tailscale.com/version.shortStamp=${VERSION_SHORT} -w -s"
+          BINARY_NAME="tailscale-${{ matrix.goos }}-${{ matrix.goarch }}${{ matrix.goarm }}"
+          if [[ "${{ matrix.goos }}" == "windows" ]]; then
+            BINARY_NAME="${BINARY_NAME}.exe"
+          fi
+          echo "binary_name=${BINARY_NAME}" >> $GITHUB_OUTPUT
+          CGO_ENABLED=0 GOOS=${{ matrix.goos }} GOARCH=${{ matrix.goarch }} GOARM=${{ matrix.goarm }} ./tool/go build -o ${BINARY_NAME} -tags="$tags" -trimpath -ldflags "$ldflags" tailscale.com/cmd/tailscaled
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: tailscale-binaries
+          path: ${{ steps.build.outputs.binary_name }}
+
+  release:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Download all artifacts
+        uses: actions/download-artifact@v4
+        with:
+          name: tailscale-binaries
+          path: binaries
+
+      - name: Create release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ needs.check.outputs.new_tag }}
+          files: binaries/*
