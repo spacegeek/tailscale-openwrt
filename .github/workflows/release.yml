@@ -79,13 +79,18 @@ jobs:
           - goos: illumos
             goarch: amd64
     steps:
-      - name: Checkout
+      - name: Checkout Tailscale repository
         uses: actions/checkout@v4
+        with:
+          repository: tailscale/tailscale
+          path: tailscale
 
       - name: Set up Go toolchain
+        working-directory: tailscale
         run: ./pull-toolchain.sh
 
       - name: Build binary
+        working-directory: tailscale
         id: build
         run: |
           eval $(./build_dist.sh shellvars)
@@ -102,7 +107,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: tailscale-binaries
-          path: ${{ steps.build.outputs.binary_name }}
+          path: tailscale/${{ steps.build.outputs.binary_name }}
 
   release:
     needs: build
