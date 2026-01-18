@@ -8,6 +8,9 @@ on:
 jobs:
   check:
     runs-on: ubuntu-latest
+    environment: Release Environment
+    env:
+      GH_TOKEN: ${{ secrets.GH_TOKEN }}
     outputs:
       should_build: ${{ steps.compare.outputs.should_build }}
       new_tag: ${{ steps.get_tailscale_tag.outputs.tag }}
@@ -106,6 +109,7 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: write
+    environment: Release Environment
     steps:
       - name: Download all artifacts
         uses: actions/download-artifact@v4
@@ -118,3 +122,4 @@ jobs:
         with:
           tag_name: ${{ needs.check.outputs.new_tag }}
           files: binaries/*
+          token: ${{ secrets.GH_TOKEN }}
