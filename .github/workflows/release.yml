@@ -13,13 +13,20 @@ jobs:
       GH_TOKEN: ${{ secrets.GH_TOKEN }}
     outputs:
       should_build: ${{ steps.compare.outputs.should_build }}
-      new_tag: ${{ steps.get_tailscale_tag.outputs.tag }}
+      new_tag: ${{ steps.get_tailscale_release_info.outputs.tag }}
+      new_title: ${{ steps.get_tailscale_release_info.outputs.title }}
+      new_body: ${{ steps.get_tailscale_release_info.outputs.body }}
     steps:
-      - name: Get latest Tailscale release tag
-        id: get_tailscale_tag
+      - name: Get latest Tailscale release info
+        id: get_tailscale_release_info
         run: |
-          TAG=$(gh release list -R tailscale/tailscale -L 1 --json tagName -q '.[0].tagName')
-          echo "tag=$TAG" >> $GITHUB_OUTPUT
+          RELEASE_JSON=$(gh release list -R tailscale/tailscale -L 1 --json tagName,name,body)
+          echo "tag=$(echo "$RELEASE_JSON" | jq -r '.[0].tagName')" >> $GITHUB_OUTPUT
+          echo "title=$(echo "$RELEASE_JSON" | jq -r '.[0].name')" >> $GITHUB_OUTPUT
+          body=$(echo "$RELEASE_JSON" | jq -r '.[0].body')
+          echo 'body<<EOF' >> $GITHUB_OUTPUT
+          echo "$body" >> $GITHUB_OUTPUT
+          echo 'EOF' >> $GITHUB_OUTPUT
       - name: Get our latest release tag
         id: get_our_tag
         run: |
@@ -28,7 +35,7 @@ jobs:
       - name: Compare tags
         id: compare
         run: |
-          if [[ "${{ steps.get_tailscale_tag.outputs.tag }}" != "${{ steps.get_our_tag.outputs.tag }}" ]]; then
+          if [[ "${{ steps.get_tailscale_release_info.outputs.tag }}" != "${{ steps.get_our_tag.outputs.tag }}" ]]; then
             echo "New Tailscale version found. Proceeding with build."
             echo "should_build=true" >> $GITHUB_OUTPUT
           else
@@ -129,5 +136,10 @@ jobs:
           path: binaries
 
       - name: Create release
+        env:
+          TITLE: ${{ needs.check.outputs.new_title }}
+          BODY: ${{ needs.check.outputs.new_body }}
         run: |
-          gh release create ${{ needs.check.outputs.new_tag }} binaries/*/* --notes "Release for Tailscale ${{ needs.check.outputs.new_tag }}"
+          gh release create ${{ needs.check.outputs.new_tag }} binaries/*/* \
+            --title "$TITLE" \
+            --notes "$BODY"
