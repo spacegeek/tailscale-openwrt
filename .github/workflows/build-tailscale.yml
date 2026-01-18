@@ -2,8 +2,8 @@ name: Build Tailscale for OpenWRT
 
 on:
   workflow_dispatch:
-  schedule:
-    - cron: '0 0 * * *' # daily
+  #schedule:
+  #  - cron: '0 0 * * *' # daily
 
 jobs:
   build:
