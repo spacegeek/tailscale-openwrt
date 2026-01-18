@@ -84,6 +84,7 @@ jobs:
         with:
           repository: tailscale/tailscale
           path: tailscale
+          ref: ${{ needs.check.outputs.new_tag }}
 
       - name: Set up Go toolchain
         working-directory: tailscale
@@ -111,6 +112,7 @@ jobs:
 
   release:
     needs: build
+    if: needs.check.outputs.new_tag != ''
     runs-on: ubuntu-latest
     permissions:
       contents: write
