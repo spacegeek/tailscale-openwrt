@@ -20,10 +20,11 @@ jobs:
       - name: Get latest Tailscale release info
         id: get_tailscale_release_info
         run: |
-          RELEASE_JSON=$(gh release list -R tailscale/tailscale -L 1 --json tagName,name,body)
-          echo "tag=$(echo "$RELEASE_JSON" | jq -r '.[0].tagName')" >> $GITHUB_OUTPUT
-          echo "title=$(echo "$RELEASE_JSON" | jq -r '.[0].name')" >> $GITHUB_OUTPUT
-          body=$(echo "$RELEASE_JSON" | jq -r '.[0].body')
+          LATEST_TAG=$(gh release list -R tailscale/tailscale -L 1 --json tagName | jq -r '.[0].tagName')
+          RELEASE_JSON=$(gh release view "$LATEST_TAG" -R tailscale/tailscale --json tagName,name,body)
+          echo "tag=$(echo "$RELEASE_JSON" | jq -r '.tagName')" >> $GITHUB_OUTPUT
+          echo "title=$(echo "$RELEASE_JSON" | jq -r '.name')" >> $GITHUB_OUTPUT
+          body=$(echo "$RELEASE_JSON" | jq -r '.body')
           echo 'body<<EOF' >> $GITHUB_OUTPUT
           echo "$body" >> $GITHUB_OUTPUT
           echo 'EOF' >> $GITHUB_OUTPUT
