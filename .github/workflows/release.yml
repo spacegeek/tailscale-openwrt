@@ -119,8 +119,8 @@ jobs:
           path: tailscale/${{ steps.build.outputs.binary_name }}
 
   release:
-    needs: build
-    if: needs.check.outputs.new_tag != ''
+    needs: [check, build]
+    if: needs.check.outputs.should_build == 'true'
     runs-on: ubuntu-latest
     permissions:
       contents: write
