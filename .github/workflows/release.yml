@@ -117,6 +117,7 @@ jobs:
         with:
           name: tailscale-binary-${{ matrix.goos }}-${{ matrix.goarch }}${{ matrix.goarm }}
           path: tailscale/${{ steps.build.outputs.binary_name }}
+          retention-days: 7
 
   release:
     needs: [check, build]
