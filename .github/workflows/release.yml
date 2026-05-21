@@ -103,7 +103,11 @@ jobs:
         id: build
         run: |
           eval $(./build_dist.sh shellvars)
-          tags="ts_include_cli,$(GOOS=${{ matrix.goos }} ./tool/go run ./cmd/featuretags --min --add=osrouter)"
+          add_flags="osrouter"
+          if [[ "${{ matrix.goos }}" == "darwin" ]]; then
+            add_flags="${add_flags},clientmetrics"
+          fi
+          tags="ts_include_cli,$(./tool/go run ./cmd/featuretags --min --add=${add_flags})"
           ldflags="-X tailscale.com/version.longStamp=${VERSION_LONG} -X tailscale.com/version.shortStamp=${VERSION_SHORT} -w -s"
           BINARY_NAME="tailscale-${{ matrix.goos }}-${{ matrix.goarch }}${{ matrix.goarm }}"
           if [[ "${{ matrix.goos }}" == "windows" ]]; then
