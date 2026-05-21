@@ -103,7 +103,7 @@ jobs:
         id: build
         run: |
           eval $(./build_dist.sh shellvars)
-          tags="ts_include_cli,$(./tool/go run ./cmd/featuretags --min --add=osrouter)"
+          tags="ts_include_cli,$(GOOS=${{ matrix.goos }} ./tool/go run ./cmd/featuretags --min --add=osrouter)"
           ldflags="-X tailscale.com/version.longStamp=${VERSION_LONG} -X tailscale.com/version.shortStamp=${VERSION_SHORT} -w -s"
           BINARY_NAME="tailscale-${{ matrix.goos }}-${{ matrix.goarch }}${{ matrix.goarm }}"
           if [[ "${{ matrix.goos }}" == "windows" ]]; then
