@@ -2,46 +2,80 @@ name: Release Tailscale Builds
 
 on:
   workflow_dispatch:
+    inputs:
+      publish_release:
+        description: Publish a release after a successful build
+        required: false
+        type: boolean
+        default: false
   schedule:
-    - cron: '0 0 * * *' # Runs every day at midnight UTC
+    - cron: '0 0 * * *'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: tailscale-openwrt-release
+  cancel-in-progress: false
 
 jobs:
   check:
     runs-on: ubuntu-latest
-    environment: Release Environment
     env:
-      GH_TOKEN: ${{ secrets.GH_TOKEN }}
+      GH_TOKEN: ${{ github.token }}
     outputs:
       should_build: ${{ steps.compare.outputs.should_build }}
-      new_tag: ${{ steps.get_tailscale_release_info.outputs.tag }}
-      new_title: ${{ steps.get_tailscale_release_info.outputs.title }}
-      new_body: ${{ steps.get_tailscale_release_info.outputs.body }}
+      should_release: ${{ steps.compare.outputs.should_release }}
+      new_tag: ${{ steps.upstream.outputs.tag }}
+      new_title: ${{ steps.upstream.outputs.title }}
+      new_body: ${{ steps.upstream.outputs.body }}
     steps:
-      - name: Get latest Tailscale release info
-        id: get_tailscale_release_info
+      - name: Read latest Tailscale release
+        id: upstream
         run: |
-          LATEST_TAG=$(gh release list -R tailscale/tailscale -L 1 --json tagName | jq -r '.[0].tagName')
-          RELEASE_JSON=$(gh release view "$LATEST_TAG" -R tailscale/tailscale --json tagName,name,body)
-          echo "tag=$(echo "$RELEASE_JSON" | jq -r '.tagName')" >> $GITHUB_OUTPUT
-          echo "title=$(echo "$RELEASE_JSON" | jq -r '.name')" >> $GITHUB_OUTPUT
-          body=$(echo "$RELEASE_JSON" | jq -r '.body')
-          echo 'body<<EOF' >> $GITHUB_OUTPUT
-          echo "$body" >> $GITHUB_OUTPUT
-          echo 'EOF' >> $GITHUB_OUTPUT
-      - name: Get our latest release tag
-        id: get_our_tag
+          set -euo pipefail
+
+          release_json=$(gh api repos/tailscale/tailscale/releases/latest)
+          tag=$(jq -r '.tag_name' <<<"$release_json")
+          title=$(jq -r '.name // .tag_name' <<<"$release_json")
+          body=$(jq -r '.body // ""' <<<"$release_json")
+          delimiter="RELEASE_BODY_${RANDOM}_${RANDOM}"
+
+          {
+            echo "tag=$tag"
+            echo "title=$title"
+            echo "body<<$delimiter"
+            printf '%s\n' "$body"
+            echo "$delimiter"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Read latest local release
+        id: local
         run: |
-          TAG=$(gh release list -R ${{ github.repository }} -L 1 --json tagName -q '.[0].tagName' || echo "v0.0.0")
-          echo "tag=$TAG" >> $GITHUB_OUTPUT
-      - name: Compare tags
+          set -euo pipefail
+
+          tag=$(gh api "repos/${GITHUB_REPOSITORY}/releases/latest" \
+            --jq '.tag_name' 2>/dev/null || true)
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+
+      - name: Decide whether to build
         id: compare
+        env:
+          LOCAL_TAG: ${{ steps.local.outputs.tag }}
+          UPSTREAM_TAG: ${{ steps.upstream.outputs.tag }}
         run: |
-          if [[ "${{ steps.get_tailscale_release_info.outputs.tag }}" != "${{ steps.get_our_tag.outputs.tag }}" ]]; then
-            echo "New Tailscale version found. Proceeding with build."
-            echo "should_build=true" >> $GITHUB_OUTPUT
+          set -euo pipefail
+
+          if [[ "$UPSTREAM_TAG" != "$LOCAL_TAG" ]]; then
+            echo "should_release=true" >> "$GITHUB_OUTPUT"
           else
-            echo "Tags are the same. No new release needed."
-            echo "should_build=false" >> $GITHUB_OUTPUT
+            echo "should_release=false" >> "$GITHUB_OUTPUT"
+          fi
+
+          if [[ "$GITHUB_EVENT_NAME" == "workflow_dispatch" || "$UPSTREAM_TAG" != "$LOCAL_TAG" ]]; then
+            echo "should_build=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "should_build=false" >> "$GITHUB_OUTPUT"
           fi
 
   build:
@@ -52,100 +86,128 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - goos: linux
+          - name: amd64
             goarch: amd64
-          - goos: linux
-            goarch: arm64
-          - goos: linux
+          - name: 386
             goarch: 386
-          - goos: linux
+          - name: armv5
+            goarch: arm
+            goarm: '5'
+          - name: armv6
+            goarch: arm
+            goarm: '6'
+          - name: armv7
+            goarch: arm
+            goarm: '7'
+          - name: arm64
+            goarch: arm64
+          - name: loong64
             goarch: loong64
-          - goos: linux
-            goarch: arm
-            goarm: "5"
-          - goos: linux
-            goarch: arm
-            goarm: "7"
-          - goos: darwin
-            goarch: amd64
-          - goos: darwin
-            goarch: arm64
-          - goos: windows
-            goarch: amd64
-          - goos: windows
-            goarch: arm64
-          - goos: freebsd
-            goarch: amd64
-          - goos: openbsd
-            goarch: amd64
-          - goos: plan9
-            goarch: amd64
-          - goos: aix
-            goarch: ppc64
-          - goos: solaris
-            goarch: amd64
-          - goos: illumos
-            goarch: amd64
+          - name: riscv64
+            goarch: riscv64
+          - name: mips-softfloat
+            goarch: mips
+            gomips: softfloat
+          - name: mipsle-softfloat
+            goarch: mipsle
+            gomips: softfloat
+          - name: mips64-softfloat
+            goarch: mips64
+            gomips64: softfloat
+          - name: mips64le-softfloat
+            goarch: mips64le
+            gomips64: softfloat
     steps:
-      - name: Checkout Tailscale repository
-        uses: actions/checkout@v4
+      - name: Checkout Tailscale
+        uses: actions/checkout@v7
         with:
           repository: tailscale/tailscale
           path: tailscale
           ref: ${{ needs.check.outputs.new_tag }}
 
-      - name: Set up Go toolchain
+      - name: Set up Tailscale toolchain
         working-directory: tailscale
         run: ./pull-toolchain.sh
 
-      - name: Build binary
+      - name: Build combined binary
         working-directory: tailscale
-        id: build
+        env:
+          TARGET_NAME: ${{ matrix.name }}
+          TARGET_GOARCH: ${{ matrix.goarch }}
+          TARGET_GOARM: ${{ matrix.goarm }}
+          TARGET_GOMIPS: ${{ matrix.gomips }}
+          TARGET_GOMIPS64: ${{ matrix.gomips64 }}
         run: |
-          eval $(./build_dist.sh shellvars)
-          add_flags="osrouter"
-          if [[ "${{ matrix.goos }}" == "darwin" ]]; then
-            add_flags="${add_flags},clientmetrics"
-          fi
-          tags="ts_include_cli,$(./tool/go run ./cmd/featuretags --min --add=${add_flags})"
-          ldflags="-X tailscale.com/version.longStamp=${VERSION_LONG} -X tailscale.com/version.shortStamp=${VERSION_SHORT} -w -s"
-          BINARY_NAME="tailscale-${{ matrix.goos }}-${{ matrix.goarch }}${{ matrix.goarm }}"
-          if [[ "${{ matrix.goos }}" == "windows" ]]; then
-            BINARY_NAME="${BINARY_NAME}.exe"
-          fi
-          echo "binary_name=${BINARY_NAME}" >> $GITHUB_OUTPUT
-          CGO_ENABLED=0 GOOS=${{ matrix.goos }} GOARCH=${{ matrix.goarch }} GOARM=${{ matrix.goarm }} ./tool/go build -o ${BINARY_NAME} -tags="$tags" -trimpath -ldflags "$ldflags" tailscale.com/cmd/tailscaled
+          set -euo pipefail
 
-      - name: Upload artifact
-        uses: actions/upload-artifact@v4
+          binary="tailscale-linux-${TARGET_NAME}"
+          export CGO_ENABLED=0
+          export GOOS=linux
+          export GOARCH="$TARGET_GOARCH"
+
+          if [[ -n "$TARGET_GOARM" ]]; then
+            export GOARM="$TARGET_GOARM"
+          fi
+          if [[ -n "$TARGET_GOMIPS" ]]; then
+            export GOMIPS="$TARGET_GOMIPS"
+          fi
+          if [[ -n "$TARGET_GOMIPS64" ]]; then
+            export GOMIPS64="$TARGET_GOMIPS64"
+          fi
+
+          TS_USE_TOOLCHAIN=1 ./build_dist.sh \
+            --extra-small \
+            --box \
+            -o "$binary" \
+            tailscale.com/cmd/tailscaled
+
+          test -s "$binary"
+          file "$binary"
+          ./tool/go version -m "$binary"
+
+      - name: Upload binary
+        uses: actions/upload-artifact@v7
         with:
-          name: tailscale-binary-${{ matrix.goos }}-${{ matrix.goarch }}${{ matrix.goarm }}
-          path: tailscale/${{ steps.build.outputs.binary_name }}
+          name: tailscale-linux-${{ matrix.name }}
+          path: tailscale/tailscale-linux-${{ matrix.name }}
+          if-no-files-found: error
           retention-days: 7
 
   release:
     needs: [check, build]
-    if: needs.check.outputs.should_build == 'true'
+    if: >-
+      needs.check.outputs.should_release == 'true' &&
+      (github.event_name == 'schedule' ||
+      (github.event_name == 'workflow_dispatch' &&
+      inputs.publish_release &&
+      github.ref == 'refs/heads/main'))
     runs-on: ubuntu-latest
     permissions:
       contents: write
     environment: Release Environment
     env:
-      GH_TOKEN: ${{ secrets.GH_TOKEN }}
+      GH_TOKEN: ${{ github.token }}
     steps:
-      - name: Checkout local repository
-        uses: actions/checkout@v4
-
-      - name: Download all artifacts
-        uses: actions/download-artifact@v4
+      - name: Download binaries
+        uses: actions/download-artifact@v8
         with:
-          path: binaries
+          path: release
+          merge-multiple: true
+
+      - name: Create checksum manifest
+        run: |
+          set -euo pipefail
+          cd release
+          sha256sum tailscale-linux-* > SHA256SUMS
 
       - name: Create release
         env:
+          TAG: ${{ needs.check.outputs.new_tag }}
           TITLE: ${{ needs.check.outputs.new_title }}
           BODY: ${{ needs.check.outputs.new_body }}
         run: |
-          gh release create ${{ needs.check.outputs.new_tag }} binaries/*/* \
+          set -euo pipefail
+          gh release create "$TAG" release/* \
+            --repo "$GITHUB_REPOSITORY" \
             --title "$TITLE" \
             --notes "$BODY"
