@@ -1,3 +1,4 @@
+# Fork-local workflow registration; not part of the upstream change.
 name: Release Tailscale Builds
 
 on:
